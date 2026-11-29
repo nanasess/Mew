@@ -2415,7 +2415,7 @@ gpgsm: invalid certification chain: No agent running
 		   (concat base "; style-src 'unsafe-inline' https:"
 			   "; font-src data: https:; img-src data: https: http:")))))
 
-(ert-deftest mew-test-html-neutralize-meta ()
+(ert-deftest mew-test-html-neutralize-tags ()
   "Every <meta> is disabled however its attributes are written."
   (dolist (tc '(("<meta http-equiv=\"refresh\" content=\"0;url=x\">"
 		 . "<basefont http-equiv=\"refresh\" content=\"0;url=x\">")
@@ -2429,11 +2429,18 @@ gpgsm: invalid certification chain: No agent running
 		("<meta>" . "<basefont>")
 		("a<meta" . "a<basefont")
 		;; Other elements are left alone.
-		("<metadata><metal>" . "<metadata><metal>")))
+		("<metadata><metal>" . "<metadata><metal>")
+		("<link rel=preconnect>" . "<link rel=preconnect>")))
     (with-temp-buffer
       (insert (car tc))
-      (mew-html-neutralize-meta)
-      (should (equal (buffer-string) (cdr tc))))))
+      (mew-html-neutralize-tags '("meta"))
+      (should (equal (buffer-string) (cdr tc)))))
+  ;; Several names
+  (with-temp-buffer
+    (insert "<meta x><LINK rel=preconnect href=\"https://a/\"><link/rel=prefetch><linkx>")
+    (mew-html-neutralize-tags '("meta" "link"))
+    (should (equal (buffer-string)
+		   "<basefont x><basefont rel=preconnect href=\"https://a/\"><basefont/rel=prefetch><linkx>"))))
 
 (defun mew-test-html-head (csp)
   (concat "\n<meta charset=\"utf-8\">\n"
@@ -2489,8 +2496,21 @@ gpgsm: invalid certification chain: No agent running
 			      "<html><head><basefont charset=\"iso-2022-jp\"></head>"
 			      "<body>日本語</body></html>")
 		      'utf-8))))
-    ;; The variables choose the CSP.
-    (dolist (tc '((nil nil . (t nil)) ("." t . (nil t))))
+    ;; <link> is kept only when remote content is allowed.
+    (dolist (tc '((nil . "<basefont rel=preconnect>")
+		  (t . "<link rel=preconnect>")))
+      (mew-test-with-html-file file
+	(with-temp-buffer
+	  (insert "<link rel=preconnect>")
+	  (let ((mew-html-blocked-images ".")
+		(mew-html-ext-allow-remote (car tc)))
+	    (mew-html-write-safe-file (point-min) (point-max) file)))
+	(should (string-suffix-p
+		 (cdr tc)
+		 (decode-coding-string (mew-test-file-bytes file) 'utf-8)))))
+    ;; The variables choose the CSP.  Any regexp blocks all images.
+    (dolist (tc '((nil nil . (t nil)) ("." t . (nil t))
+		  ("example\\.com" nil . (nil nil))))
       (mew-test-with-html-file file
 	(with-temp-buffer
 	  (insert "x")
@@ -2553,15 +2573,16 @@ gpgsm: invalid certification chain: No agent running
   (let ((mew-html-ext-use-xwidget nil))
     (should-not (mew-html-xwidget-p))))
 
-(ert-deftest mew-test-summary-execute-external-remote ()
-  "The command allows remote content only while it runs."
-  (let ((mew-html-ext-allow-remote nil)
-	seen)
-    (cl-letf (((symbol-function 'mew-summary-execute-external)
-	       (lambda (&optional _) (setq seen mew-html-ext-allow-remote))))
-      (mew-summary-execute-external-remote))
-    (should (eq seen t))
-    (should-not mew-html-ext-allow-remote)))
+(ert-deftest mew-test-html-ext-remote-p ()
+  "Only C-u C-u on an HTML part allows remote content."
+  (should (mew-html-ext-remote-p '(16) "Text/Html"))
+  (should (mew-html-ext-remote-p '(16) "text/html"))
+  ;; C-u still asks for a command.
+  (should-not (mew-html-ext-remote-p '(4) "Text/Html"))
+  (should-not (mew-html-ext-remote-p nil "Text/Html"))
+  ;; C-u C-u on other parts is the same as C-u.
+  (should-not (mew-html-ext-remote-p '(16) "Text/Plain"))
+  (should-not (mew-html-ext-remote-p '(16) "Application/Pdf")))
 
 (provide 'mew-test)
 
